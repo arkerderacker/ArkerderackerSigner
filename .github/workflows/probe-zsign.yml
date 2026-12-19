@@ -7,22 +7,23 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect zsign fork
+      - name: Inspect Zupersign API
         run: |
           set +e
           set +o pipefail
-          git clone --quiet https://github.com/xtool-org/zsign.git z || { echo "clone failed" >> "$GITHUB_STEP_SUMMARY"; exit 1; }
-          cd z
+          git clone --quiet https://github.com/xtool-org/zsign.git z
+          git -C z checkout --quiet 1.9.0
+          git clone --quiet https://github.com/xtool-org/xtool-core.git c
+          git -C c checkout --quiet 1.5.0
           sec() { echo; echo "### $1"; echo '```'; cat; echo '```'; }
           {
-            echo "## zsign probe"
-            git log -1 --format='%H %cd' | sec "HEAD"
-            git tag --sort=-v:refname | head -n 5 | sec "Latest tags"
-            find . -path ./.git -prune -o -type f -print | grep -v -E '^\./(test|build)/' | head -n 150 | sec "Files"
-            cat Package.swift | sec "Package.swift"
-            cat Package.resolved | sec "Package.resolved"
-            grep -rn "zsign_main" . --include=*.h --include=*.hpp --include=*.cpp --include=*.c --include=*.mm --include=*.swift --include=*.modulemap --include=Package.swift | head -n 30 | sec "zsign_main references"
-            f=$(grep -rl "zsign_main" . --include=*.cpp | head -n 1)
-            grep -n -B3 -A14 "zsign_main" "$f" | head -n 80 | sec "zsign_main definition in $f"
-            find . -name '*.modulemap' | sec "modulemap files"
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo "## Zupersign probe 2"
+            git -C z rev-parse HEAD | sec "zsign 1.9.0 commit"
+            cat z/src/include/Zupersign.h | sec "Zupersign.h"
+            wc -l z/src/lib/Zupersign.cpp | sec "Zupersign.cpp length"
+            head -n 260 z/src/lib/Zupersign.cpp | sec "Zupersign.cpp (first 260 lines)"
+            cat z/Package.swift | head -n 20 | sec "zsign Package.swift (top)"
+            cat c/Package.swift | head -n 140 | sec "xtool-core Package.swift"
+            ls c/Sources | sec "xtool-core Sources"
+            find c -iname '*openssl*' -not -path '*/.git/*' | head -n 20 | sec "xtool-core openssl files"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
