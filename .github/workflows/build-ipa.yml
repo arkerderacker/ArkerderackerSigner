@@ -1,0 +1,85 @@
+name: Build ArkerderackerSigner IPA
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: ArkerderackerSigner-project
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unzip project
+        working-directory: .
+        run: |
+          unzip -q "$(ls *.zip | head -n 1)"
+          test -f ArkerderackerSigner-project/project.yml || { echo "project.yml not found after unzip"; ls -R | head -n 40; exit 1; }
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project ArkerderackerSigner.xcodeproj \
+            -scheme ArkerderackerSigner
+
+      - name: Build (unsigned, Release, iphoneos)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ArkerderackerSigner.xcodeproj \
+            -scheme ArkerderackerSigner \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build.log
+
+      - name: Package Payload/ArkerderackerSigner.app into IPA
+        run: |
+          APP_PATH="build/Build/Products/Release-iphoneos/ArkerderackerSigner.app"
+          test -d "$APP_PATH" || { echo "App bundle not found"; ls -R build/Build/Products || true; exit 1; }
+          rm -rf Payload ArkerderackerSigner.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry ArkerderackerSigner.ipa Payload
+          ls -lh ArkerderackerSigner.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArkerderackerSigner-ipa
+          path: ArkerderackerSigner-project/ArkerderackerSigner.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: ArkerderackerSigner-project/build.log
+          if-no-files-found: ignore
