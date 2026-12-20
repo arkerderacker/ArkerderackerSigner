@@ -1,0 +1,39 @@
+name: Probe cert
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect public localhost certificates
+        run: |
+          set +e
+          set +o pipefail
+          sec() { echo; echo "### $1"; echo '```'; cat; echo '```'; }
+          curl -fsSL https://backloop.dev/public/pack.json -o pack.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('pack.json'))
+          print(list(d.keys()))
+          for k, v in d.items():
+              if isinstance(v, str):
+                  print(k, len(v), repr(v[:45]))
+              else:
+                  print(k, json.dumps(v)[:200])
+          key = d.get('key1', '') + d.get('key2', '')
+          print('KEY HEADER:', repr(key[:40]))
+          open('cert.pem', 'w').write(d.get('cert', ''))
+          open('key.pem', 'w').write(key)
+          open('ca.pem', 'w').write(d.get('ca', ''))
+          PY
+          {
+            echo "## Cert probe"
+            python3 -c "import json;d=json.load(open('pack.json'));print(list(d.keys()));print({k:(v[:45] if isinstance(v,str) else v) for k,v in d.items()})" | sec "pack.json shape"
+            openssl x509 -in cert.pem -noout -subject -issuer -dates -fingerprint -sha256 -ext subjectAltName,extendedKeyUsage,basicConstraints,keyUsage 2>&1 | sec "backloop cert"
+            openssl pkey -in key.pem -noout -text 2>&1 | head -n 3 | sec "backloop key type"
+            (openssl x509 -in cert.pem -noout -pubkey | openssl md5; openssl pkey -in key.pem -pubout | openssl md5) 2>&1 | sec "cert/key match (two identical lines = match)"
+            openssl x509 -in ca.pem -noout -subject -issuer 2>&1 | sec "ca cert"
+            curl -sL https://get.localhost.direct/ | sed 's/<[^>]*>/ /g' | tr -s ' \n' | head -c 2500 | sec "localhost.direct page text"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
